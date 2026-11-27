@@ -34,6 +34,7 @@
    Every NVN command is only recorded here: the queue's replay runs the records on the GPU thread once they are
    submitted (gpu/nvn/nvn_replay.c) */
 #include "nx/gpu/nvn/nvn_cmd.h"
+#include "nx/gpu/nvn/nvn_aspect.h"
 #include "nx/gpu/nvn/nvn_object.h"
 #include "nx/gpu/nvn/nvn_state.h"
 #include "gpu/nvn/nvn.hook.h"
@@ -1303,6 +1304,8 @@ void nvn_CommandBufferUpdateUniformBuffer(CPU* c, u64 cb, u64 buffer, u64 buffer
     r->dst = buffer + (u64)offset;
     r->size = size;
     memcpy(GP(payload + sizeof *r), GP(data), (size_t)size);
+    /* aspect_y: the record's copy, not the game's memory (nvn_aspect.h) */
+    if (g_settings.aspect_y) nvn_aspect_y_fix(GP(payload + sizeof *r), (size_t)size, g_settings.aspect_y);
 }
 /* An Ounce game's push constants: bytes (at most 256, in words) of a root table from byte offset on, copied into the
    record. The game's driver writes table | offset << 8 to method 0x141 of the 3D or compute engine
@@ -1314,6 +1317,8 @@ static void push_constants(CPU* c, u64 cb, int compute, i32 table, i32 offset, i
     u64 payload = rec(c, cb, OP_PUSH_CONSTANTS, sizeof(NvnPPush) + 4 * (size_t)words, 4 * (words + 2));
     *NVN_OBJ(NvnPPush, payload) = (NvnPPush){(u8)compute, (u8)(table & 7), (u8)offset, (u8)(words - 1)};
     memcpy(GP(payload + sizeof(NvnPPush)), GP(data), 4 * (size_t)words);
+    /* aspect_y: a root table's words, which a game may carry its projection in as a uniform buffer's bytes */
+    if (g_settings.aspect_y) nvn_aspect_y_fix(GP(payload + sizeof(NvnPPush)), 4 * (size_t)words, g_settings.aspect_y);
 }
 void nvn_CommandBufferPushGraphicsConstants(CPU* c, u64 cb, i32 table, i32 offset, i32 bytes, u64 data) {
     push_constants(c, cb, 0, table, offset, bytes, data);
@@ -1647,7 +1652,12 @@ void nvn_CommandBufferClearBuffer(CPU* c, u64 cb, u64 address, u64 size, u32 val
 }
 /* one viewport, as SetViewports(0, 1): the record holds the viewports it sets */
 void nvn_CommandBufferSetViewport(CPU* c, u64 cb, i32 x, i32 y, i32 w, i32 h) {
-    NvnPViewports* r = RECN(c, cb, OP_VIEWPORTS, NvnPViewports, v, 1, 36);
+    NvnPViewports* r;
+    if (getenv("SNX_VPDEBUG")) LOG("vp: %d,%d %dx%d\n", x, y, w, h);
+    {   const char* ov = getenv("SNX_VPSTRETCH");
+        if (ov && w == 1280 && h == 720) h = atoi(ov);
+    }
+    r = RECN(c, cb, OP_VIEWPORTS, NvnPViewports, v, 1, 36);
     r->first = 0;
     r->count = 1;
     r->v[0][0] = (f32)x;

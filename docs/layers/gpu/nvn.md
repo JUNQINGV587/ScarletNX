@@ -382,6 +382,36 @@ The bank 2 layout matches `BindTexture`'s `id*8 + 0x20` byte offset. Maxwell rou
 bytes. Binding NVN uniform slots to identically numbered banks is wrong. The generated bank's live contents change
 during a submission, so a value read after the GPU ran can differ from the one a draw used.
 
+## Aspect y
+
+A game builds its projection for the screen it was made for, and NVN's viewport does not enter into it: a port that
+gives the game a viewport of another shape than the one it sized its projection for draws its 3D picture stretched.
+`aspect_y` ([Settings](../user/settings.md#graphics)) corrects that at the upload, and is off by default.
+
+- **Where.** The projection reaches the GPU as bytes the game uploads:
+  `nvnCommandBufferUpdateUniformBuffer`'s records (`src/nx/gpu/nvn/nvn_cmd.c`, whose payload holds the copy the
+  replay writes to the buffer) and a root table's words in `push_constants`. `nvn_aspect_y_fix`
+  (`src/nx/gpu/nvn/nvn_aspect.c`) reads each upload before that copy lands, and both call it, so a game's own memory
+  and every draw are untouched: the record is the runtime's.
+- **How it is found.** Nothing in the bytes says which of them is a projection, so it is matched by shape: a 4x4 at a
+  16-byte step, every entry finite, with `m[3]`, `m[7]` and `m[15]` zero, `m[12]` and `m[13]` zero, `m[8]` and `m[9]`
+  zero (x and y leave z alone), the perspective divide in the w row's z or the z column's z (`m[11]` -1 right-handed,
+  1 left-handed, or a distance such as 10 when the engine translates z into w; `m[14]` 1 for a projection stored the
+  other way round), and `m[0]` and `m[5]` positive. Its aspect is `m[0]/m[5]` read either way round (1/aspect with
+  OpenGL's or Direct3D's column-major maths, aspect with the transpose), and must be between 1.5 and 2.0: 16:9, 16:10
+  and 15:9 are in, 4:3 and 21:9 are not. A matrix of a projection's shape outside that window is logged and left as it
+  is, which is what tells the port what the game actually built. A model, a view and a combined view-projection fail
+  the empty column or the divide; an orthographic projection fails the aspect window.
+- **What it changes.** The diagonal y focal term `m[1][1]` (float 5), by the setting's factor: 0.9 for a 16:9
+  projection in a 16:10 viewport (720/800). Every copy in an upload is changed, each where it lies and once (a game
+  that uploads its constants per shader carries the projection more than once), and the log names each offset and both
+  values (`aspect_y: projection at offset 0, m[1][1] 1.3 -> 1.17 (aspect 1.7778, factor 0.9)`). A game's interface is
+  drawn with its own matrices and is not scaled by it: an interface cut by the viewport is the viewport's, not this.
+- **What it does not reach.** Only what the game *uploads*: a constant buffer the game fills with its own CPU stores
+  into guest memory, or one the GPU writes, never passes `nvn_aspect_y_fix`, and its projection is left as the game
+  built it. A port whose picture does not change has to look at where else the constants come from.
+- **Off.** `aspect_y=0` (and `1`, which changes nothing) returns before the first byte is read.
+
 ## Maxwell methods and macros observed
 
 Method numbers are 3D engine (subchannel 0) word offsets, and macro calls are methods `0xe00 + 2*index`.

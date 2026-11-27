@@ -300,6 +300,15 @@ setting Screen fit
     words Fit|Fill|Stretch
     help How the game's picture fills a window of another shape than its own: 0 = its own shape, with bars beside it,
     help 1 = scaled up until the window is covered, the sides cut, 2 = stretched to the window, which distorts it
+setting Aspect Y
+    key aspect_y
+    float 0 4
+    default 0
+    help The y scale of a game's 3D picture, a multiplier on the y scale of the perspective projection matrices it
+    help uploads, for a port whose viewport is another shape than the one the game builds its projection for: a game
+    help made for a 16:9 screen, drawn into a 16:10 viewport, is stretched vertically, and 0.9 takes it back. 0, the
+    help default, leaves the game's matrices alone and scans nothing. It matches a matrix by its shape (a 4x4 at a
+    help 16-byte step whose last row and column are a projection's), and changes the first one in each upload once
 
 setting Render upscaler
     key render_upscaler

@@ -1248,6 +1248,16 @@ add_dependencies(snx-test-nvn-trace snx_settings)
 target_include_directories(snx-test-nvn-trace PRIVATE "${PROJECT_SOURCE_DIR}/src" "${PROJECT_BINARY_DIR}/settingsgen")
 target_link_libraries(snx-test-nvn-trace PRIVATE m)
 add_test(NAME nvn_trace COMMAND snx-test-nvn-trace)
+# aspect_y (src/nx/gpu/nvn/nvn_aspect.c) over synthetic shader constants: a 4x4 perspective at a 16-byte step of an
+# upload, its m[0]/m[5] a 16:9 (or 16:10) screen's either way round, has its m[1][1] scaled and nothing else; one
+# matrix per upload; a model's affine, an orthographic, a view-projection, a 4:3 and a NaN are left as they are; factor 0
+# and 1 change no byte
+add_executable(snx-test-nvn-aspect nvn_aspect.c "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_aspect.c")
+snx_test_target(snx-test-nvn-aspect c23)
+add_dependencies(snx-test-nvn-aspect snx_settings)
+target_include_directories(snx-test-nvn-aspect PRIVATE "${PROJECT_SOURCE_DIR}/src" "${PROJECT_BINARY_DIR}/settingsgen")
+target_link_libraries(snx-test-nvn-aspect PRIVATE m)
+add_test(NAME nvn_aspect COMMAND snx-test-nvn-aspect)
 # nvn's texture storage answers (src/nx/gpu/nvn/nvn_tex.c nvn_tex_storage) against the game driver's rules
 add_executable(snx-test-nvn-tex-storage nvn_tex_storage.c "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_tex.c")
 snx_test_target(snx-test-nvn-tex-storage c23)
@@ -1998,7 +2008,7 @@ snx_hookgen(snx-test-nvn-versions SPEC "${CMAKE_CURRENT_SOURCE_DIR}/hook/nvn_ver
 add_test(NAME nvn_versions COMMAND snx-test-nvn-versions)
 # nvn's command buffers: recordings across segments, and CopyCommands' copies of them
 add_executable(snx-test-nvn-commands nvn_commands.c "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_cmd.c"
-    "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_state.c")
+    "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_state.c" "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_aspect.c")
 snx_test_target(snx-test-nvn-commands gnu23)
 target_include_directories(snx-test-nvn-commands PRIVATE "${PROJECT_SOURCE_DIR}/src")
 snx_hookgen(snx-test-nvn-commands SPEC "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn.hook" PREFIX nvn NAME gpu/nvn/nvn.hook A32)
@@ -2071,7 +2081,7 @@ add_executable(snx-test-nvn-names nvn_names.c "${PROJECT_SOURCE_DIR}/tests/suppo
     "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_draw.c" "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_object.c"
     "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_queue.c" "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_tex.c"
     "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_tic.c" "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_state.c"
-    "${PROJECT_SOURCE_DIR}/src/nx/gpu/shader/sm86_decode.c")
+    "${PROJECT_SOURCE_DIR}/src/nx/gpu/shader/sm86_decode.c" "${PROJECT_SOURCE_DIR}/src/nx/gpu/nvn/nvn_aspect.c")
 snx_test_target(snx-test-nvn-names gnu23)
 target_include_directories(snx-test-nvn-names PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # sm86_decode.c's decoder, which tools/decodetree makes from sm86.decode
