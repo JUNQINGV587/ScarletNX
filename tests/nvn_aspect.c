@@ -80,6 +80,15 @@ static int unchanged(const float m[16], float factor) {
     return at == -1 && memcmp(buf, m, 64) == 0;
 }
 
+/* the guest memory the renderer reads a bank through (nvn_aspect_y_guest): the tests give it one below */
+static unsigned char g_guest[4096];
+static int g_guest_set;
+u32 gmem_r32(u64 gva) {
+    u32 w = 0;
+    if (g_guest_set && gva + 4 <= sizeof g_guest) memcpy(&w, g_guest + gva, sizeof w);
+    return w;
+}
+
 int main(void) {
     float m[16];
 
@@ -159,6 +168,19 @@ int main(void) {
         CHECK(m[5] == before * 0.9f);
     }
 
+    /* a projection in screen pixels: x' = 2x, y' = -2W/H y, w' from the screen's width W (the shape a Frostpunk
+       upload of 816 bytes carries at offset 0: [2 0 0 0 | 0 -3.55553 0 0 | 0 0 1.49999 1 | -1280 1280 0.0001 1280],
+       m[5]/m[0] = 1.7778). It is the interface's matrix, not the world's — on the console the HUD squashed when it was
+       scaled and the picture stayed stretched — so it is named in the log and left alone */
+    memset(m, 0, sizeof m);
+    m[0] = 2.f, m[5] = -3.55553f, m[10] = 1.49999f, m[11] = 1.f, m[12] = -1280.f, m[13] = 1280.f, m[14] = 0.0001f,
+    m[15] = 1280.f;
+    CHECK(unchanged(m, 0.9f));
+    /* an orthographic interface matrix of the same pixel width: no divide, so not touched */
+    memset(m, 0, sizeof m);
+    m[0] = 2.f, m[5] = -3.55553f, m[10] = 1.f, m[15] = 1.f, m[12] = -1.f, m[13] = 1.f;
+    CHECK(unchanged(m, 0.9f));
+
     /* what is not a projection */
     memset(m, 0, sizeof m);
     m[0] = m[5] = m[10] = m[15] = 1.f; /* identity */
@@ -209,6 +231,21 @@ int main(void) {
     }
     /* an upload shorter than a matrix, and no upload at all */
     CHECK(nvn_aspect_y_fix(NULL, 64, 0.9f) == -1);
+
+    /* the scan of a bank the GPU reads straight from guest memory (nvn_aspect_y_guest) */
+    {
+        float gm[16];
+        perspective(gm, 1280.f / 720.f, 1.3f);
+        memcpy(g_guest + 112, gm, sizeof gm);
+        g_guest_set = 1;
+        CHECK(nvn_aspect_y_guest(112, 64) == 1);
+        CHECK(nvn_aspect_y_guest(112, 48) == 0); /* too short for a matrix */
+        CHECK(nvn_aspect_y_guest(0, 64) == 0);   /* the projection is at 112, and 0 is zeros */
+        memset(g_guest, 0, sizeof g_guest);
+        CHECK(nvn_aspect_y_guest(0, 4096) == 0);
+        CHECK(nvn_aspect_y_guest(0, 0) == 0);
+        g_guest_set = 0;
+    }
 
     printf("ok\n");
     return 0;

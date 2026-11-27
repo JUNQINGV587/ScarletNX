@@ -386,13 +386,27 @@ during a submission, so a value read after the GPU ran can differ from the one a
 
 A game builds its projection for the screen it was made for, and NVN's viewport does not enter into it: a port that
 gives the game a viewport of another shape than the one it sized its projection for draws its 3D picture stretched.
-`aspect_y` ([Settings](../user/settings.md#graphics)) corrects that at the upload, and is off by default.
+`aspect_y` ([Settings](../user/settings.md#graphics)) corrects that at the constant buffer a draw binds, and is off by
+default.
 
-- **Where.** The projection reaches the GPU as bytes the game uploads:
-  `nvnCommandBufferUpdateUniformBuffer`'s records (`src/nx/gpu/nvn/nvn_cmd.c`, whose payload holds the copy the
-  replay writes to the buffer) and a root table's words in `push_constants`. `nvn_aspect_y_fix`
-  (`src/nx/gpu/nvn/nvn_aspect.c`) reads each upload before that copy lands, and both call it, so a game's own memory
-  and every draw are untouched: the record is the runtime's.
+- **Where.** The projection reaches the GPU as the bytes of a constant buffer a draw binds, and the runtime patches
+  the copy it binds rather than the game's bytes: `cb_get` (`src/nx/gpu/vk/render.c`) stages a bound constant buffer
+  per draw while the setting is on, and `nvn_aspect_y_fix` (`src/nx/gpu/nvn/nvn_aspect.c`) scales the copy after it
+  is filled, so a game that writes its constant buffers with its own CPU stores — the usual case, and one the upload
+  hook below cannot see — is covered. Kept entries (`cb_kept`) hold the game's bytes and are not taken while the
+  setting is on. The upload path is patched too, for a game whose matrices don't reach a bind in time for the frame
+  they were written for: `nvnCommandBufferUpdateUniformBuffer`'s records (`src/nx/gpu/nvn/nvn_cmd.c`) and a root
+  table's words in `push_constants`. Both patch the runtime's copy, so no draw ever sees the game's memory changed.
+- **A bank that has to be staged.** A draw may bind a constant buffer as a window on the GPU mirror, its bytes read
+  where the game wrote them. `aspect_y` is on and the bank holds a projection: `cb_aspect_stage` scans it once a frame
+  (`nvn_aspect_y_guest`, through `gmem_r32`), the bank is bound as a copy instead, and `cb_get`'s copy is what gets
+  patched. Nothing is scanned while the setting is 0.
+- **The two shapes.** A camera's projection has its divide from z (`m[11]` a signed 1, or a distance such as 10 when
+  the engine translates z into w, or the z column's `m[14]`) and `m[0]/m[5]` the aspect; an engine that draws its world
+  in pixels has `m[0]` 2 and `m[5]` `-2W/H` with the screen's width `W` in the w row (`m[15]` `W`, `m[12]` `-W`, `m[13]`
+  `W`), so `m[5]/m[0]` is the aspect. Only a camera's is scaled: a matrix in screen pixels is the interface's own, and
+  scaling one squashed the HUD of the port this was written for while the picture stayed stretched, so it is named in
+  the log and left alone. An orthographic interface matrix has no divide and neither shape's ratio, and is left alone.
 - **How it is found.** Nothing in the bytes says which of them is a projection, so it is matched by shape: a 4x4 at a
   16-byte step, every entry finite, with `m[3]`, `m[7]` and `m[15]` zero, `m[12]` and `m[13]` zero, `m[8]` and `m[9]`
   zero (x and y leave z alone), the perspective divide in the w row's z or the z column's z (`m[11]` -1 right-handed,
@@ -407,9 +421,9 @@ gives the game a viewport of another shape than the one it sized its projection 
   that uploads its constants per shader carries the projection more than once), and the log names each offset and both
   values (`aspect_y: projection at offset 0, m[1][1] 1.3 -> 1.17 (aspect 1.7778, factor 0.9)`). A game's interface is
   drawn with its own matrices and is not scaled by it: an interface cut by the viewport is the viewport's, not this.
-- **What it does not reach.** Only what the game *uploads*: a constant buffer the game fills with its own CPU stores
-  into guest memory, or one the GPU writes, never passes `nvn_aspect_y_fix`, and its projection is left as the game
-  built it. A port whose picture does not change has to look at where else the constants come from.
+- **What it does not reach.** A constant buffer whose bytes stay in place — the GPU owns them, or a result is queued
+  over them, so `cb_get` binds guest memory instead of a copy — is not patched, and neither is one larger than 4 KiB.
+  A port whose picture does not change has to look at where else its constants come from.
 - **Off.** `aspect_y=0` (and `1`, which changes nothing) returns before the first byte is read.
 
 ## Maxwell methods and macros observed

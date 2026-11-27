@@ -9,11 +9,18 @@
 #ifndef SNX_NVN_ASPECT_H
 #define SNX_NVN_ASPECT_H
 #include <stddef.h>
+#include <stdint.h>
+#include "nx/gpu/gpu.h"
 
 /* The perspective projection in data, size bytes of shader constants held at 16-byte steps, with m[1][1] multiplied by
    factor in place: the offset of the first matrix it changed, or -1 for none. Every copy in an upload is scaled, each
    where it lies and once, since one upload may carry the projection more than once. factor 0 (or 1, which changes
    nothing) is not scanned. Each hit logs once, for the log's first few */
 int nvn_aspect_y_fix(void* data, size_t size, float factor);
+
+/* Whether the guest memory at addr, size bytes, holds a projection nvn_aspect_y_fix would scale, read through
+   gmem_r32: a constant buffer whose bytes the GPU reads straight from guest memory (a bank window) has to be staged
+   as a copy before it can be patched, and this is how the renderer asks before it stages one */
+int nvn_aspect_y_guest(u64 addr, unsigned size);
 
 #endif

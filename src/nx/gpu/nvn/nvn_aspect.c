@@ -59,6 +59,29 @@ static int projection(const float* m, float* aspect) {
     return 1;
 }
 
+/* whether m is a 4x4 that maps screen pixels to clip space, its y focal negative, and its implied aspect in aspect.
+   An engine drawing its world in pixels carries one: x' = 2x with the screen's width W in the w row (m[15] W, m[12]
+   -W, m[13] W) and y' = -2W/H y, so m[5] is -2*W/H and m[5]/m[0] is the screen's aspect where a camera's is 1/aspect.
+   It is what a viewport taller than the projection stretches just as a camera's is, and an orthographic interface
+   matrix has no divide at all, so it is not one */
+static int screen_projection(const float* m, float* aspect) {
+    float r, w;
+    int i;
+    for (i = 0; i < 16; i++)
+        if (!(m[i] > -1e30f && m[i] < 1e30f)) return 0;
+    if (!(fabsf(m[0]) > 1e-3f) || !(m[5] < 0.f)) return 0;
+    if (!(fabsf(m[1]) <= ASPECT_Y_ZERO) || !(fabsf(m[2]) <= ASPECT_Y_ZERO) || !(fabsf(m[3]) <= ASPECT_Y_ZERO)) return 0;
+    if (!(fabsf(m[4]) <= ASPECT_Y_ZERO) || !(fabsf(m[6]) <= ASPECT_Y_ZERO) || !(fabsf(m[7]) <= ASPECT_Y_ZERO)) return 0;
+    if (!(fabsf(m[8]) <= ASPECT_Y_ZERO) || !(fabsf(m[9]) <= ASPECT_Y_ZERO)) return 0;
+    if (!(fabsf(fabsf(m[11]) - 1.f) <= 1e-3f)) return 0; /* the divide is w = the screen's width */
+    w = fabsf(m[15]);
+    if (!(w > 100.f)) return 0; /* a pixel-space matrix, not one in clip or world units */
+    if (!(fabsf(m[12] + w) <= 1e-3f * w) || !(fabsf(m[13] - w) <= 1e-3f * w)) return 0;
+    r = fabsf(m[5] / m[0]);
+    *aspect = r;
+    return 1;
+}
+
 int nvn_aspect_y_fix(void* data, size_t size, float factor) {
     unsigned char* p = data;
     size_t off;
@@ -67,7 +90,15 @@ int nvn_aspect_y_fix(void* data, size_t size, float factor) {
     for (off = 0; off + 64 <= size; off += 16) {
         float m[16], aspect = 0.f;
         memcpy(m, p + off, sizeof m);
-        if (!projection(m, &aspect)) continue;
+        if (!projection(m, &aspect)) {
+            /* a matrix drawn in screen pixels is the interface's, not the world's: scaling it squashes the HUD and
+               leaves the picture stretched, so it is named and left alone */
+            if (!screen_projection(m, &aspect)) continue;
+            if (aspect > ASPECT_Y_MIN && aspect < ASPECT_Y_MAX)
+                LOG_LIMIT(4, "aspect_y: screen projection at offset %zu, aspect %.4f (the interface's): left be\n", off,
+                          aspect);
+            continue;
+        }
         if (aspect <= ASPECT_Y_MIN || aspect >= ASPECT_Y_MAX) {
             /* a matrix that is a projection's shape for another shape's screen: what a port whose matrix this didn't
                find needs to see, the first few only */
@@ -85,4 +116,21 @@ int nvn_aspect_y_fix(void* data, size_t size, float factor) {
         if (first < 0) first = (int)off;
     }
     return first; /* the first one it changed, so a caller can tell it did */
+}
+
+int nvn_aspect_y_guest(u64 addr, unsigned size) {
+    unsigned off;
+    if (!addr || size < 64) return 0;
+    if (size > 4096) size = 4096; /* a bank's constants are not larger, and a scan is not free */
+    for (off = 0; off + 64 <= size; off += 16) {
+        float m[16], aspect = 0.f;
+        int i;
+        for (i = 0; i < 16; i++) {
+            const u32 w = gmem_r32(addr + off + 4u * (u64)i);
+            memcpy(&m[i], &w, sizeof m[i]);
+        }
+        if (!projection(m, &aspect)) continue;
+        if (aspect > ASPECT_Y_MIN && aspect < ASPECT_Y_MAX) return 1;
+    }
+    return 0;
 }

@@ -34,6 +34,7 @@
 #include "nx/gpu/vk/capture.h"
 #include "nx/gpu/vk/depth_shadow.h"
 #include "nx/gpu/nvn/nvn_blend.h"
+#include "nx/gpu/nvn/nvn_aspect.h"
 #include "nx/gpu/vk/descriptor_key.h"
 #include "nx/gpu/vk/indexed_handles.h"
 #include "nx/gpu/texture/texconv_modes.glsl"
@@ -3471,6 +3472,9 @@ static int root_get(const DsState* ds, u32 sz, VkBuffer* buf, u64* off) {
 static int cb_epoch_refuses(VkBuffer b, u64 o);
 static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuffer* buf, u64* off) {
     int check = g_settings.draw_state_check != 0;
+    /* aspect_y changes a bound constant buffer's bytes, so its patched copy is this draw's and a kept entry (which
+       holds the game's) is not taken while the setting is on: every bind below copies and patches again */
+    const int aspect = g_settings.aspect_y != 0.f;
     DsCbBlock in = ds_cb_inline(ds, stage, (u32)i);
     if (in.bytes) {
         /* staged again only when this block changed (DsState.inl_gen), not when another inline block did */
@@ -3503,8 +3507,9 @@ static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuf
     CbEntry* x = &g_cb[t_rc].by_addr[(u32)((a >> 8) * 0x9E3779B97F4A7C15ull >> 54)];
     /* The pending checks were the most of cb_get's time in one game: an entry is taken first while no result was
        added since it was made */
-    if ((cb_kept(e, a, sz, 1, epoch) && !(e->off % align) && !cb_epoch_refuses(e->buf, e->off)) ||
-        (cb_kept(x, a, sz, 1, epoch) && !(x->off % align) && !cb_epoch_refuses(x->buf, x->off) && (*e = *x, 1))) {
+    if (!aspect && ((cb_kept(e, a, sz, 1, epoch) && !(e->off % align) && !cb_epoch_refuses(e->buf, e->off)) ||
+                    (cb_kept(x, a, sz, 1, epoch) && !(x->off % align) && !cb_epoch_refuses(x->buf, x->off) &&
+                     (*e = *x, 1)))) {
         *buf = e->buf;
         *off = e->off;
         g_stats.n.cb[VK_CB_KEPT]++;
@@ -3522,9 +3527,9 @@ static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuf
     int pending = a && ((atomic_load_explicit(&g_gfx_any, memory_order_relaxed) && vk_buf_pending(a, sz)) ||
                         vk_uma_pending(a, sz) || /* written in place too */
                         pend_hit(&g_pend_any, a, sz));
-    if (!pending && ((cb_kept(e, a, sz, 0, epoch) && !(e->off % align) && !cb_epoch_refuses(e->buf, e->off)) ||
-                     (cb_kept(x, a, sz, 0, epoch) && !(x->off % align) && !cb_epoch_refuses(x->buf, x->off) &&
-                      (*e = *x, 1)))) {
+    if (!aspect && !pending && ((cb_kept(e, a, sz, 0, epoch) && !(e->off % align) && !cb_epoch_refuses(e->buf, e->off)) ||
+                                (cb_kept(x, a, sz, 0, epoch) && !(x->off % align) && !cb_epoch_refuses(x->buf, x->off) &&
+                                 (*e = *x, 1)))) {
         /* no result of any kind is over the bytes it holds: the next draw takes it at the first check, while no
            result is added */
         if (e->sz == sz) {
@@ -3560,6 +3565,11 @@ static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuf
         else if (own_stage(cpu, sz, p, NULL, 0)) {
             if (!vk_buf_get_uniform_at(a, sz, align, buf, off)) return 0;
             life = CB_OWN;
+        }
+        /* aspect_y: the copy is the runtime's, so the y focal term of a projection in it is scaled here and the
+           game's own bytes stay as it wrote them (a game may read its constant buffer back) */
+        if (aspect && life == CB_FRAME && sz <= 4096) {
+            nvn_aspect_y_fix(p, sz, g_settings.aspect_y);
         }
         if (t_copy) CNT(g_cb_copied_ns) += (plat_ns() - t_copy) * CB_TIME_EVERY;
         g_stats.n.cb[VK_CB_COPIED]++;
@@ -4764,6 +4774,33 @@ static int draw_writes_by_descriptor(const VkDrawStorage* draw) {
     }
     return 0;
 }
+/* aspect_y: the constant buffers whose guest bytes hold a perspective projection (nvn_aspect_y_guest), by their
+   guest address and size, looked up once for a few of them each frame: a bank the GPU reads straight from guest memory
+   has to be staged as a copy before the copy can be patched. Empty while the setting is 0, and nothing is scanned then */
+static struct {
+    u64 addr;
+    u32 size, found;
+} g_cb_aspect[64];
+static u64 g_cb_aspect_frame;
+static int cb_aspect_stage(u64 addr, u32 size) {
+    const u64 frame = vk_frame_id() + 1;
+    const int n = (int)(sizeof g_cb_aspect / sizeof g_cb_aspect[0]);
+    int slot, free = -1;
+    if (!addr || size < 64 || size > 4096) return 0;
+    if (g_cb_aspect_frame != frame) {
+        g_cb_aspect_frame = frame;
+        for (slot = 0; slot < n; slot++) g_cb_aspect[slot].found = 0;
+    }
+    for (slot = 0; slot < n; slot++) {
+        if (g_cb_aspect[slot].found && g_cb_aspect[slot].addr == addr && g_cb_aspect[slot].size == size)
+            return g_cb_aspect[slot].found - 1;
+        if (!g_cb_aspect[slot].found && free < 0) free = slot;
+    }
+    if (free < 0) return 0;
+    g_cb_aspect[free].addr = addr, g_cb_aspect[free].size = size;
+    g_cb_aspect[free].found = (u32)nvn_aspect_y_guest(addr, size) + 1;
+    return g_cb_aspect[free].found - 1;
+}
 static VkDescriptorSet stage_set_(const DsState* ds, int stage, VkSh* s, Surf** rt, Surf* zt, u32 n, int* zt_ro,
                                   u32* fb, u64* scaled, TexRes* res, const VkDrawStorage* draw, DrawImages* images,
                                   const ScreenSlots* screen, const XfbBind* xfb) {
@@ -4791,8 +4828,12 @@ static VkDescriptorSet stage_set_(const DsState* ds, int stage, VkSh* s, Surf** 
                                    ? ds->bind.cb_size[stage][i]
                                    : 65536,
                   reads = s->si.cbuf_max[i] ? s->si.cbuf_max[i] : 65536;
+        /* aspect_y: a bank whose guest bytes hold a projection is staged, so the copy cb_get makes is the one the
+           setting patches (nvn_aspect.h); the setting 0 asks nothing and stages nothing */
+        const int aspect_stage = g_settings.aspect_y != 0.f && cb_aspect_stage(ds->bind.cb_addr[stage][i], guest_size);
         const int windowed =
-            s->si.cb_window && vs_fs < 2 && (u32)i < g_spirv_translate.uniform_cbufs && guest_size >= reads;
+            !aspect_stage && s->si.cb_window && vs_fs < 2 && (u32)i < g_spirv_translate.uniform_cbufs &&
+            guest_size >= reads;
         /* a windowed bank takes its bytes where the GPU mirror has them at any 16 bytes, which a descriptor of its
            own can't: the mirror copied them out instead, and ended the rendering pass for it (most of one game's
            pass ends). One whose window can't be placed takes them again at the descriptor's alignment */
