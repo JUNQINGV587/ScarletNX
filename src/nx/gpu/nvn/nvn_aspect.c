@@ -71,6 +71,34 @@ static int projection(const float* m, float* aspect) {
     return 1;
 }
 
+/* The offsets of a buffer this function has patched before, by the buffer and its size: a game uploads the same 64 KiB
+   of constants on the frame's first use of a command buffer, and a scan of all of it per upload costs more than the
+   patch saves — with Civilization VI's camera buffer, a scan per bind took 22 fps off the picture. A buffer seen before
+   patches its known offsets and scans nothing; one whose bytes no longer hold a projection there is scanned again */
+#define ASPECT_MEMO 8
+#define ASPECT_MEMO_OFFS 8
+static struct {
+    const void* data;
+    size_t size;
+    unsigned char n;
+    unsigned short off[ASPECT_MEMO_OFFS]; /* in 16-byte steps: a bank is at most 64 KiB, so 4096 of them */
+} g_aspect_memo[ASPECT_MEMO];
+static unsigned g_aspect_memo_next;
+
+/* the sixteen floats at p into m, and their aspect in aspect, when they are a projection's: the three entries that
+   rule out most of a bank's bytes are read first, so a 64 KiB scan reads three floats per 16 bytes and not sixteen */
+static int projection_at(const unsigned char* p, float* m, float* aspect) {
+    float head;
+    memcpy(&head, p + 12, sizeof head); /* m[3]: a projection's right column is empty */
+    if (!(fabsf(head) <= ASPECT_Y_ZERO)) return 0;
+    memcpy(&head, p, sizeof head); /* m[0]: its x focal term, positive */
+    if (!(head > 0.1f)) return 0;
+    memcpy(&head, p + 20, sizeof head); /* m[5]: its y focal term, positive */
+    if (!(head > 0.1f)) return 0;
+    memcpy(m, p, 64);
+    return projection(m, aspect);
+}
+
 /* whether m is a 4x4 that maps screen pixels to clip space, its y focal negative, and its implied aspect in aspect.
    An engine drawing its world in pixels carries one: x' = 2x with the screen's width W in the w row (m[15] W, m[12]
    -W, m[13] W) and y' = -2W/H y, so m[5] is -2*W/H and m[5]/m[0] is the screen's aspect where a camera's is 1/aspect.
@@ -98,14 +126,41 @@ int nvn_aspect_y_fix(void* data, size_t size, float factor, int square) {
     unsigned char* p = data;
     size_t off;
     int first = -1;
+    int i, slot = -1;
     if (!(factor > 0.f) || factor == 1.f || !p) return -1; /* 0 is off: the game's own projection, unscanned */
+    for (i = 0; i < ASPECT_MEMO; i++)
+        if (g_aspect_memo[i].n && g_aspect_memo[i].data == data && g_aspect_memo[i].size == size) {
+            slot = i;
+            break;
+        }
+    if (slot >= 0) { /* this buffer's offsets are known: patch them, and scan only if they no longer hold one */
+        int all = 1;
+        for (i = 0; i < g_aspect_memo[slot].n; i++) {
+            float m[16], aspect = 0.f;
+            off = 16u * (size_t)g_aspect_memo[slot].off[i];
+            if (off + 64 > size) {
+                all = 0;
+                break;
+            }
+            memcpy(m, p + off, sizeof m);
+            if (!projection(m, &aspect) || !aspect_wanted(aspect, square)) {
+                all = 0;
+                break;
+            }
+            m[5] *= factor;
+            memcpy(p + off, m, sizeof m);
+            if (first < 0) first = (int)off;
+        }
+        if (all) return first;
+        g_aspect_memo[slot].n = 0; /* the buffer's bytes changed where they were: the scan below finds the new ones */
+    }
     for (off = 0; off + 64 <= size; off += 16) {
         float m[16], aspect = 0.f;
-        memcpy(m, p + off, sizeof m);
-        if (!projection(m, &aspect)) {
+        if (!projection_at(p + off, m, &aspect)) {
             /* a matrix drawn in screen pixels is the interface's, not the world's: scaling it squashes the HUD and
-               leaves the picture stretched, so it is named and left alone */
-            if (!screen_projection(m, &aspect)) continue;
+               leaves the picture stretched, so it is named and left alone (its diagonal is negative, so only a bank
+               small enough to be constants is asked) */
+            if (size > 4096 || !screen_projection(m, &aspect)) continue;
             if (aspect > ASPECT_Y_MIN && aspect < ASPECT_Y_MAX)
                 LOG_LIMIT(4, "aspect_y: screen projection at offset %zu, aspect %.4f (the interface's): left be\n", off,
                           aspect);
@@ -126,6 +181,14 @@ int nvn_aspect_y_fix(void* data, size_t size, float factor, int square) {
                       m[5], aspect, factor);
         }
         if (first < 0) first = (int)off;
+        if (slot < 0) { /* a buffer not seen before: take a memo line, so the next upload of it scans nothing */
+            slot = (int)(g_aspect_memo_next++ % ASPECT_MEMO);
+            g_aspect_memo[slot].data = data;
+            g_aspect_memo[slot].size = size;
+            g_aspect_memo[slot].n = 0;
+        }
+        if (g_aspect_memo[slot].n < ASPECT_MEMO_OFFS)
+            g_aspect_memo[slot].off[g_aspect_memo[slot].n++] = (unsigned short)(off / 16);
     }
     return first; /* the first one it changed, so a caller can tell it did */
 }
@@ -135,8 +198,16 @@ int nvn_aspect_y_guest(u64 addr, unsigned size, int square) {
     if (!addr || size < 64) return 0;
     if (size > 4096) size = 4096; /* a bank's constants are not larger, and a scan is not free */
     for (off = 0; off + 64 <= size; off += 16) {
-        float m[16], aspect = 0.f;
+        float m[16], aspect = 0.f, head;
         int i;
+        u32 word;
+        /* the three entries a projection's cheap half asks for, read before the other thirteen */
+        word = gmem_r32(addr + off + 12u), memcpy(&head, &word, sizeof head);
+        if (!(fabsf(head) <= ASPECT_Y_ZERO)) continue;
+        word = gmem_r32(addr + off), memcpy(&head, &word, sizeof head);
+        if (!(head > 0.1f)) continue;
+        word = gmem_r32(addr + off + 20u), memcpy(&head, &word, sizeof head);
+        if (!(head > 0.1f)) continue;
         for (i = 0; i < 16; i++) {
             const u32 w = gmem_r32(addr + off + 4u * (u64)i);
             memcpy(&m[i], &w, sizeof m[i]);
