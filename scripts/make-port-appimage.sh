@@ -71,7 +71,7 @@ quality_args=""
 quality_pins=""
 [ -n "${SNX_PORT_ANISOTROPY:-}" ] && { quality_args="$quality_args --anisotropy=$SNX_PORT_ANISOTROPY"; quality_pins="$quality_pins
 anisotropy=$SNX_PORT_ANISOTROPY"; }
-[ -n "${SNX_PORT_ANTI_ALIASING:-}" ] && { quality_args="$quality_args --anti_aliasing=$SNX_PORT_ANTI_ALIASING"; quality_pins="$quality_pins
+[ -n "${SNX_PORT_ANTI_ALIASING:-}" ] && { quality_args="$quality_args --anti-aliasing=$SNX_PORT_ANTI_ALIASING"; quality_pins="$quality_pins
 anti_aliasing=$SNX_PORT_ANTI_ALIASING"; }
 [ -n "${SNX_PORT_UPSCALER:-}" ] && { quality_args="$quality_args --upscaler=$SNX_PORT_UPSCALER"; quality_pins="$quality_pins
 upscaler=$SNX_PORT_UPSCALER"; }
@@ -80,7 +80,7 @@ fullscreen=1
 gamepad_face_labels=1
 gamepad_assign=0
 extract=1
-emulated_cores=0
+emulated_cores_mode=2
 touch_in_tv=1
 docked=1
 resolution=$resolution
@@ -108,7 +108,7 @@ cat > "$appdir/play-$slug.sh" <<EOF
 set -euo pipefail
 HERE="\$(cd -- "\$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"
 export LD_LIBRARY_PATH="\$HERE/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-exec "\$HERE/$id" --extract-container --fullscreen=1 --resolution=$resolution --docked=1 --fps-limit=240 --gamepad-face-labels=1 --screen-fit=0 --emulated-cores=0 --touch-in-tv=1$quality_args "\$@"
+exec "\$HERE/$id" --extract-container --fullscreen=1 --resolution=$resolution --docked=1 --fps-limit=240 --gamepad-face-labels=1 --screen-fit=0 --emulated-cores-mode=2 --touch-in-tv=1$quality_args "\$@"
 EOF
 chmod +x "$appdir/play-$slug.sh"
 
