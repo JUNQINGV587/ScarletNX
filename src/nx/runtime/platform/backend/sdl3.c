@@ -735,25 +735,10 @@ void video_init(const char* title, const char* addons) {
     g_sdl3.buzzer = snx_vpad_sdl_buzzer();
     SDL_GetWindowSizeInPixels(g_sdl3.win, &w, &h);
     LOG("video: a window of %dx%d pixels, the display's scale %.2f\n", w, h, SDL_GetWindowDisplayScale(g_sdl3.win));
-    /* The window above is the game's own 1280x720 (scaled by the desktop), and a fullscreen stretch of that is what
-       blurs the frame: on the display's own pixels the present has one pixel of the frame per pixel of the panel. The
-       display the window sits on is asked after it exists, which is where an id is reliable. */
-    if (g_settings.fullscreen && !g_opt_headless) {
-        SDL_DisplayID disp = SDL_GetDisplayForWindow(g_sdl3.win);
-        const SDL_DisplayMode* mode = disp ? SDL_GetDesktopDisplayMode(disp) : NULL;
-        float scale = disp ? SDL_GetDisplayContentScale(disp) : 1.0f;
-        if (mode && mode->w > 0 && mode->h > 0) {
-            if (!(scale > 0.0f)) scale = 1.0f;
-            int lw = (int)((float)mode->w / scale + 0.5f), lh = (int)((float)mode->h / scale + 0.5f);
-            if (lw > 0 && lh > 0) {
-                SDL_SetWindowSize(g_sdl3.win, lw, lh);
-                SDL_SetWindowPosition(g_sdl3.win, 0, 0);
-                SDL_GetWindowSizeInPixels(g_sdl3.win, &w, &h);
-                LOG("video: a fullscreen game takes the display's %dx%d pixels (%dx%d at scale %.2f)\n", mode->w,
-                    mode->h, w, h, scale);
-            }
-        }
-    }
+    /* A fullscreen run is the display's own: set_fullscreen below takes the panel, and the window is created at the
+       display's size already so no resize shows through the first frames. The desktop mode and the content scale are
+       given in different units from display to display (a Wayland session here reports the panel's 1440x900 at scale
+       1.00, and the same window at 1.33 once it exists), so nothing is resized through a scale after creation. */
     wsize_set(w, h);
     wsafe_set();
     refresh_set();
