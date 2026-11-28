@@ -664,6 +664,13 @@ void video_init(const char* title, const char* addons) {
     /* a finger and the mouse each reach the touch screen once, and Android's Back opens the game's menu (overlay.c) */
     snx_vpad_sdl_hints();
     snx_sdl_desktop_hints();
+    /* A fullscreen game draws its own frame, and the desktop's decorations are of no use over it. Their GTK backend
+       (libdecor-gtk) can take the whole run down before the first frame is drawn: on a Wayland session of Bazzite
+       (2026-11-28) its header bar hit a GTK icon assertion and aborted the process, and the same helped a run that had
+       worked an hour before. A fullscreen window therefore asks for no decorations; a windowed run keeps them. */
+#ifdef SDL_HINT_VIDEO_WAYLAND_ALLOW_LIBDECOR
+    if (g_settings.fullscreen) SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_ALLOW_LIBDECOR, "0");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) fatal("SDL could not start its video: %s", SDL_GetError());
     gamepad_scan();
     joycon2_start(); /* the Joy-Con 2 host, when joycon2 is on: each one it connects is a gamepad too */
@@ -728,6 +735,25 @@ void video_init(const char* title, const char* addons) {
     g_sdl3.buzzer = snx_vpad_sdl_buzzer();
     SDL_GetWindowSizeInPixels(g_sdl3.win, &w, &h);
     LOG("video: a window of %dx%d pixels, the display's scale %.2f\n", w, h, SDL_GetWindowDisplayScale(g_sdl3.win));
+    /* The window above is the game's own 1280x720 (scaled by the desktop), and a fullscreen stretch of that is what
+       blurs the frame: on the display's own pixels the present has one pixel of the frame per pixel of the panel. The
+       display the window sits on is asked after it exists, which is where an id is reliable. */
+    if (g_settings.fullscreen && !g_opt_headless) {
+        SDL_DisplayID disp = SDL_GetDisplayForWindow(g_sdl3.win);
+        const SDL_DisplayMode* mode = disp ? SDL_GetDesktopDisplayMode(disp) : NULL;
+        float scale = disp ? SDL_GetDisplayContentScale(disp) : 1.0f;
+        if (mode && mode->w > 0 && mode->h > 0) {
+            if (!(scale > 0.0f)) scale = 1.0f;
+            int lw = (int)((float)mode->w / scale + 0.5f), lh = (int)((float)mode->h / scale + 0.5f);
+            if (lw > 0 && lh > 0) {
+                SDL_SetWindowSize(g_sdl3.win, lw, lh);
+                SDL_SetWindowPosition(g_sdl3.win, 0, 0);
+                SDL_GetWindowSizeInPixels(g_sdl3.win, &w, &h);
+                LOG("video: a fullscreen game takes the display's %dx%d pixels (%dx%d at scale %.2f)\n", mode->w,
+                    mode->h, w, h, scale);
+            }
+        }
+    }
     wsize_set(w, h);
     wsafe_set();
     refresh_set();
