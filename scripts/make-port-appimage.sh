@@ -75,6 +75,13 @@ anisotropy=$SNX_PORT_ANISOTROPY"; }
 anti_aliasing=$SNX_PORT_ANTI_ALIASING"; }
 [ -n "${SNX_PORT_UPSCALER:-}" ] && { quality_args="$quality_args --upscaler=$SNX_PORT_UPSCALER"; quality_pins="$quality_pins
 upscaler=$SNX_PORT_UPSCALER"; }
+# A port that fills a screen whose shape is not the game's own: screen_fit=2 stretches the guest frame over the whole
+# window (a fullscreen window is now the display's own pixels), and aspect_y pre-shrinks the y focal term of the game's
+# perspective projection so the picture does not come out taller once stretched (SNX_PORT_SCREEN_FIT=2,
+# SNX_PORT_ASPECT_Y=0.9 fill a 16:10 handheld from a 16:9 game). 0 leaves both alone: the frame keeps its shape, with bars.
+screen_fit=${SNX_PORT_SCREEN_FIT:-0}
+[ -n "${SNX_PORT_ASPECT_Y:-}" ] && { quality_args="$quality_args --aspect-y=$SNX_PORT_ASPECT_Y"; quality_pins="$quality_pins
+aspect_y=$SNX_PORT_ASPECT_Y"; }
 pins="language=15
 fullscreen=1
 gamepad_face_labels=1
@@ -84,7 +91,7 @@ emulated_cores_mode=2
 touch_in_tv=1
 docked=1
 resolution=$resolution
-screen_fit=0
+screen_fit=$screen_fit
 fps_limit=240$quality_pins"
 # A virtual pad that repeats the handheld's own (InputPlumber's, Steam Input's) connects first, and takes player 1
 # from it: name the pad player 1 has, as the log names its GUID (SNX_PORT_PAD=0300d628b00d00000119000014030000).
@@ -108,7 +115,7 @@ cat > "$appdir/play-$slug.sh" <<EOF
 set -euo pipefail
 HERE="\$(cd -- "\$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"
 export LD_LIBRARY_PATH="\$HERE/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-exec "\$HERE/$id" --extract-container --fullscreen=1 --resolution=$resolution --docked=1 --fps-limit=240 --gamepad-face-labels=1 --screen-fit=0 --emulated-cores-mode=2 --touch-in-tv=1$quality_args "\$@"
+exec "\$HERE/$id" --extract-container --fullscreen=1 --resolution=$resolution --docked=1 --fps-limit=240 --gamepad-face-labels=1 --screen-fit=$screen_fit --emulated-cores-mode=2 --touch-in-tv=1$quality_args "\$@"
 EOF
 chmod +x "$appdir/play-$slug.sh"
 
