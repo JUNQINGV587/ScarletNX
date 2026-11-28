@@ -16,11 +16,12 @@
    factor in place: the offset of the first matrix it changed, or -1 for none. Every copy in an upload is scaled, each
    where it lies and once, since one upload may carry the projection more than once. factor 0 (or 1, which changes
    nothing) is not scanned. Each hit logs once, for the log's first few */
-int nvn_aspect_y_fix(void* data, size_t size, float factor);
+int nvn_aspect_y_fix(void* data, size_t size, float factor, int square);
 
 /* Whether the guest memory at addr, size bytes, holds a projection nvn_aspect_y_fix would scale, read through
    gmem_r32: a constant buffer whose bytes the GPU reads straight from guest memory (a bank window) has to be staged
-   as a copy before it can be patched, and this is how the renderer asks before it stages one */
-int nvn_aspect_y_guest(u64 addr, unsigned size);
+   as a copy before it can be patched, and this is how the renderer asks before it stages one. square asks for a
+   square projection (aspect_y_square) */
+int nvn_aspect_y_guest(u64 addr, unsigned size, int square);
 
 #endif

@@ -3312,6 +3312,9 @@ typedef struct {
     u64 chk;
     u32 wseen;
     int chk_have;
+    /* aspect_y: the copy (or the inline block staged) holds a projection this setting has already scaled, so the entry
+       is taken again as any entry is instead of copying and patching the same bytes a second time */
+    u8 patched;
 } CbEntry;
 /* the entries: by stage and slot, by address, and the root tables' (root_get) */
 static struct {
@@ -3474,13 +3477,14 @@ static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuf
     int check = g_settings.draw_state_check != 0;
     /* aspect_y changes a bound constant buffer's bytes, so its patched copy is this draw's and a kept entry (which
        holds the game's) is not taken while the setting is on: every bind below copies and patches again */
-    const int aspect = g_settings.aspect_y != 0.f;
+    const int aspect = g_settings.aspect_y != 0.f, square = g_settings.aspect_y_square != 0;
     DsCbBlock in = ds_cb_inline(ds, stage, (u32)i);
     if (in.bytes) {
         /* staged again only when this block changed (DsState.inl_gen), not when another inline block did */
         const u64 gen = ds_cb_inline_gen(ds, stage, (u32)i);
         CbEntry* e = &g_cb[t_rc].slot[stage][i];
-        if (e->in == in.bytes && e->gen == gen && e->sz >= sz && cb_lives(e) && !cb_epoch_refuses(e->buf, e->off)) {
+        if (e->in == in.bytes && e->gen == gen && e->sz >= sz && cb_lives(e) && !cb_epoch_refuses(e->buf, e->off) &&
+            (!aspect || e->patched)) {
             *buf = e->buf;
             *off = e->off;
             g_stats.n.cb[VK_CB_INLINE_KEPT]++;
@@ -3493,7 +3497,8 @@ static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuf
         u32 n = sz < in.size ? sz : in.size;
         memcpy(p, in.bytes, n);
         memset(p + n, 0, sz - n); /* past the block: zeros, as an unbound buffer reads */
-        *e = (CbEntry){.in = in.bytes, .gen = gen, .sz = sz, .buf = *buf, .off = *off};
+        if (aspect && sz <= 4096) nvn_aspect_y_fix(p, sz, g_settings.aspect_y, square);
+        *e = (CbEntry){.in = in.bytes, .gen = gen, .sz = sz, .buf = *buf, .off = *off, .patched = aspect && sz <= 4096};
         cb_life(e, CB_FRAME);
         cb_check_note(e, 0, in.bytes, n, 0);
         g_stats.n.cb[VK_CB_INLINE_STAGED]++;
@@ -3507,9 +3512,13 @@ static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuf
     CbEntry* x = &g_cb[t_rc].by_addr[(u32)((a >> 8) * 0x9E3779B97F4A7C15ull >> 54)];
     /* The pending checks were the most of cb_get's time in one game: an entry is taken first while no result was
        added since it was made */
-    if (!aspect && ((cb_kept(e, a, sz, 1, epoch) && !(e->off % align) && !cb_epoch_refuses(e->buf, e->off)) ||
-                    (cb_kept(x, a, sz, 1, epoch) && !(x->off % align) && !cb_epoch_refuses(x->buf, x->off) &&
-                     (*e = *x, 1)))) {
+    /* aspect_y: an entry whose copy is already patched is kept as any is, and one staged while the setting was off is
+       copied and patched once more: what is not kept is a copy, not every bind a copy */
+    const int e_ok = cb_kept(e, a, sz, 1, epoch) && !(e->off % align) && !cb_epoch_refuses(e->buf, e->off) &&
+                     (!aspect || e->patched);
+    const int x_ok = cb_kept(x, a, sz, 1, epoch) && !(x->off % align) && !cb_epoch_refuses(x->buf, x->off) &&
+                     (!aspect || x->patched);
+    if (e_ok || (x_ok && (*e = *x, 1))) {
         *buf = e->buf;
         *off = e->off;
         g_stats.n.cb[VK_CB_KEPT]++;
@@ -3527,9 +3536,11 @@ static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuf
     int pending = a && ((atomic_load_explicit(&g_gfx_any, memory_order_relaxed) && vk_buf_pending(a, sz)) ||
                         vk_uma_pending(a, sz) || /* written in place too */
                         pend_hit(&g_pend_any, a, sz));
-    if (!aspect && !pending && ((cb_kept(e, a, sz, 0, epoch) && !(e->off % align) && !cb_epoch_refuses(e->buf, e->off)) ||
-                                (cb_kept(x, a, sz, 0, epoch) && !(x->off % align) && !cb_epoch_refuses(x->buf, x->off) &&
-                                 (*e = *x, 1)))) {
+    const int e_ok0 = cb_kept(e, a, sz, 0, epoch) && !(e->off % align) && !cb_epoch_refuses(e->buf, e->off) &&
+                      (!aspect || e->patched);
+    const int x_ok0 = cb_kept(x, a, sz, 0, epoch) && !(x->off % align) && !cb_epoch_refuses(x->buf, x->off) &&
+                      (!aspect || x->patched);
+    if (!pending && (e_ok0 || (x_ok0 && (*e = *x, 1)))) {
         /* no result of any kind is over the bytes it holds: the next draw takes it at the first check, while no
            result is added */
         if (e->sz == sz) {
@@ -3553,6 +3564,7 @@ static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuf
        pending over them (pending above), and the cache's checks and hash cost each constant buffer more than its copy */
     u64 cpu = 0, adds = cb_adds(), gw = gpu_mem_generation();
     u32 life = CB_OWN; /* the buffer cache's own buffer, or else what lives for the submission */
+    int patched = 0;   /* aspect_y: this copy holds a projection it scaled (life is CB_FRAME then) */
     if (a && !pending && (!vk_uma() || vk_uma_imports_dear()) && !vk_mirror_pending(a, sz) && !vk_mirror_holds(a, sz) &&
         gmmu_run(a, sz, &cpu) == sz) {
         u64 t_copy = g_stats.n.cb[VK_CB_COPIED] % CB_TIME_EVERY ? 0 : plat_ns();
@@ -3568,9 +3580,8 @@ static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuf
         }
         /* aspect_y: the copy is the runtime's, so the y focal term of a projection in it is scaled here and the
            game's own bytes stay as it wrote them (a game may read its constant buffer back) */
-        if (aspect && life == CB_FRAME && sz <= 4096) {
-            nvn_aspect_y_fix(p, sz, g_settings.aspect_y);
-        }
+        patched = aspect && life == CB_FRAME && sz <= 4096;
+        if (patched) nvn_aspect_y_fix(p, sz, g_settings.aspect_y, square);
         if (t_copy) CNT(g_cb_copied_ns) += (plat_ns() - t_copy) * CB_TIME_EVERY;
         g_stats.n.cb[VK_CB_COPIED]++;
         CNT(g_cb_copied_bytes) += sz;
@@ -3584,7 +3595,8 @@ static int cb_get_(const DsState* ds, int stage, int i, u32 sz, u64 align, VkBuf
         e->a = 0;
         return 1;
     }
-    *e = (CbEntry){.a = a, .adds = adds, .gw = gw, .sz = sz, .epoch = epoch, .buf = *buf, .off = *off};
+    *e = (CbEntry){.a = a, .adds = adds, .gw = gw, .sz = sz, .epoch = epoch, .buf = *buf, .off = *off,
+                   .patched = (u8)patched};
     cb_life(e, a ? life : CB_SUBMIT);
     if (a) {
         cb_check_note(e, a, NULL, 0, ws);
@@ -4798,7 +4810,7 @@ static int cb_aspect_stage(u64 addr, u32 size) {
     }
     if (free < 0) return 0;
     g_cb_aspect[free].addr = addr, g_cb_aspect[free].size = size;
-    g_cb_aspect[free].found = (u32)nvn_aspect_y_guest(addr, size) + 1;
+    g_cb_aspect[free].found = (u32)nvn_aspect_y_guest(addr, size, g_settings.aspect_y_square != 0) + 1;
     return g_cb_aspect[free].found - 1;
 }
 static VkDescriptorSet stage_set_(const DsState* ds, int stage, VkSh* s, Surf** rt, Surf* zt, u32 n, int* zt_ro,

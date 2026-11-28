@@ -61,7 +61,7 @@ static int hit_at(size_t off, size_t size, float factor) {
     memcpy(buf + off, m, sizeof m);
     memcpy(want, m, sizeof want);
     want[5] = m[5] * factor;
-    at = nvn_aspect_y_fix(buf, size, factor);
+    at = nvn_aspect_y_fix(buf, size, factor, 0);
     if (at != (int)off || memcmp(buf + off, want, sizeof want) != 0) return 0;
     /* everything around it, zeros */
     for (i = 0; i < (int)size; i++)
@@ -76,7 +76,7 @@ static int unchanged(const float m[16], float factor) {
     unsigned char buf[64];
     int at;
     memcpy(buf, m, sizeof *buf * 64);
-    at = nvn_aspect_y_fix(buf, sizeof buf, factor);
+    at = nvn_aspect_y_fix(buf, sizeof buf, factor, 0);
     return at == -1 && memcmp(buf, m, 64) == 0;
 }
 
@@ -99,7 +99,7 @@ int main(void) {
         perspective(m, 1.7777778f, 1.2345f);
         memcpy(buf, m, 64);
         memset(g_log, 0, sizeof g_log);
-        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f) == 0);
+        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f, 0) == 0);
         CHECK(strstr(g_log, "aspect_y: projection at offset 0") != NULL);
         CHECK(strstr(g_log, "1.2345") != NULL);
     }
@@ -109,7 +109,7 @@ int main(void) {
         perspective(m, 1.3333333f, 1.3f);
         memcpy(buf, m, 64);
         memset(g_log, 0, sizeof g_log);
-        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f) == -1);
+        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f, 0) == -1);
         CHECK(memcmp(buf, m, 64) == 0);
         CHECK(strstr(g_log, "aspect 1.3333") != NULL);
     }
@@ -125,7 +125,7 @@ int main(void) {
         unsigned char buf[64];
         perspective_transposed(m, 1280.f / 720.f, 1.3f);
         memcpy(buf, m, 64);
-        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f) == 0);
+        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f, 0) == 0);
         CHECK(((float*)(void*)buf)[5] == m[5] * 0.9f);
     }
     /* a 16:10 projection (the game's own, after a port's sizes are its viewport's) is in the window too */
@@ -133,7 +133,7 @@ int main(void) {
         unsigned char buf[64];
         perspective(m, 1280.f / 800.f, 1.3f);
         memcpy(buf, m, 64);
-        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f) == 0);
+        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f, 0) == 0);
     }
     /* a left-handed projection's divide is +1 */
     {
@@ -141,7 +141,7 @@ int main(void) {
         perspective(m, 1280.f / 720.f, 1.3f);
         m[11] = 1.f;
         memcpy(buf, m, 64);
-        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f) == 0);
+        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f, 0) == 0);
     }
     /* two projections in one upload, which is how a game carries one per shader: both are scaled, each once */
     {
@@ -152,7 +152,7 @@ int main(void) {
         memset(buf, 0, sizeof buf);
         memcpy(buf + 16, a, 64);
         memcpy(buf + 96, b, 64);
-        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f) == 16); /* it reports the first it changed */
+        CHECK(nvn_aspect_y_fix(buf, sizeof buf, 0.9f, 0) == 16); /* it reports the first it changed */
         CHECK(((float*)(void*)buf)[16 / 4 + 5] == a[5] * 0.9f); /* a's m[5], at 16 + 4 * 5 bytes */
         CHECK(((float*)(void*)buf)[96 / 4 + 5] == b[5] * 0.9f); /* b's, and not 0.9 applied twice */
     }
@@ -164,7 +164,7 @@ int main(void) {
     m[0] = 1.13257f, m[5] = 0.63707f, m[11] = -9.9f, m[14] = 1.f, m[15] = 0.f, m[10] = 0.f;
     {
         float before = m[5];
-        CHECK(nvn_aspect_y_fix(m, sizeof m, 0.9f) == 0);
+        CHECK(nvn_aspect_y_fix(m, sizeof m, 0.9f, 0) == 0);
         CHECK(m[5] == before * 0.9f);
     }
 
@@ -226,11 +226,11 @@ int main(void) {
     {
         unsigned char buf[64];
         memcpy(buf, m, 64);
-        CHECK(nvn_aspect_y_fix(buf, sizeof buf, -0.9f) == -1);
+        CHECK(nvn_aspect_y_fix(buf, sizeof buf, -0.9f, 0) == -1);
         CHECK(memcmp(buf, m, 64) == 0);
     }
     /* an upload shorter than a matrix, and no upload at all */
-    CHECK(nvn_aspect_y_fix(NULL, 64, 0.9f) == -1);
+    CHECK(nvn_aspect_y_fix(NULL, 64, 0.9f, 0) == -1);
 
     /* the scan of a bank the GPU reads straight from guest memory (nvn_aspect_y_guest) */
     {
@@ -238,12 +238,12 @@ int main(void) {
         perspective(gm, 1280.f / 720.f, 1.3f);
         memcpy(g_guest + 112, gm, sizeof gm);
         g_guest_set = 1;
-        CHECK(nvn_aspect_y_guest(112, 64) == 1);
-        CHECK(nvn_aspect_y_guest(112, 48) == 0); /* too short for a matrix */
-        CHECK(nvn_aspect_y_guest(0, 64) == 0);   /* the projection is at 112, and 0 is zeros */
+        CHECK(nvn_aspect_y_guest(112, 64, 0) == 1);
+        CHECK(nvn_aspect_y_guest(112, 48, 0) == 0); /* too short for a matrix */
+        CHECK(nvn_aspect_y_guest(0, 64, 0) == 0);   /* the projection is at 112, and 0 is zeros */
         memset(g_guest, 0, sizeof g_guest);
-        CHECK(nvn_aspect_y_guest(0, 4096) == 0);
-        CHECK(nvn_aspect_y_guest(0, 0) == 0);
+        CHECK(nvn_aspect_y_guest(0, 4096, 0) == 0);
+        CHECK(nvn_aspect_y_guest(0, 0, 0) == 0);
         g_guest_set = 0;
     }
 

@@ -1305,7 +1305,8 @@ void nvn_CommandBufferUpdateUniformBuffer(CPU* c, u64 cb, u64 buffer, u64 buffer
     r->size = size;
     memcpy(GP(payload + sizeof *r), GP(data), (size_t)size);
     /* aspect_y: the record's copy, not the game's memory (nvn_aspect.h) */
-    if (g_settings.aspect_y) nvn_aspect_y_fix(GP(payload + sizeof *r), (size_t)size, g_settings.aspect_y);
+    if (g_settings.aspect_y)
+        nvn_aspect_y_fix(GP(payload + sizeof *r), (size_t)size, g_settings.aspect_y, g_settings.aspect_y_square != 0);
 }
 /* An Ounce game's push constants: bytes (at most 256, in words) of a root table from byte offset on, copied into the
    record. The game's driver writes table | offset << 8 to method 0x141 of the 3D or compute engine
@@ -1318,7 +1319,9 @@ static void push_constants(CPU* c, u64 cb, int compute, i32 table, i32 offset, i
     *NVN_OBJ(NvnPPush, payload) = (NvnPPush){(u8)compute, (u8)(table & 7), (u8)offset, (u8)(words - 1)};
     memcpy(GP(payload + sizeof(NvnPPush)), GP(data), 4 * (size_t)words);
     /* aspect_y: a root table's words, which a game may carry its projection in as a uniform buffer's bytes */
-    if (g_settings.aspect_y) nvn_aspect_y_fix(GP(payload + sizeof(NvnPPush)), 4 * (size_t)words, g_settings.aspect_y);
+    if (g_settings.aspect_y)
+        nvn_aspect_y_fix(GP(payload + sizeof(NvnPPush)), 4 * (size_t)words, g_settings.aspect_y,
+                         g_settings.aspect_y_square != 0);
 }
 void nvn_CommandBufferPushGraphicsConstants(CPU* c, u64 cb, i32 table, i32 offset, i32 bytes, u64 data) {
     push_constants(c, cb, 0, table, offset, bytes, data);

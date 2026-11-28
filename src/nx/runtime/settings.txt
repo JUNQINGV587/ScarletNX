@@ -310,6 +310,15 @@ setting Aspect Y
     help default, leaves the game's matrices alone and scans nothing. It matches a matrix by its shape (a 4x4 at a
     help 16-byte step whose last row and column are a projection's), and changes the first one in each upload once
 
+setting Aspect Y square
+    key aspect_y_square
+    int 0 1
+    default 0
+    words No|Yes
+    help 1 = aspect_y also takes a square projection, one whose two focal terms are equal (an aspect of 1), as the
+    help camera's: an engine that keeps the projection square and puts the screen's shape in the view or the viewport
+    help gives its camera one (Civilization VI does), and the stretch a taller viewport makes is the same
+
 setting Render upscaler
     key render_upscaler
     label Game's upscaler (DLSS, FSR 2)

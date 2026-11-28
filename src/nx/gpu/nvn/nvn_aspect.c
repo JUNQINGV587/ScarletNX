@@ -35,6 +35,18 @@
    stretched, so what the window must not take in is another shape entirely */
 #define ASPECT_Y_MIN  1.5f
 #define ASPECT_Y_MAX  2.0f
+/* a camera whose projection is square: the aspect is in the view or the viewport, and an engine that draws its world
+   so (Civilization VI) has m[0] and m[5] equal. Only asked for by aspect_y_square, since a square matrix is not
+   otherwise the shape of a screen's projection */
+#define ASPECT_Y_SQUARE_MIN 0.9f
+#define ASPECT_Y_SQUARE_MAX 1.1f
+
+/* whether a projection of the aspect found is the camera's: 16:9's own window always, and a square one when the game
+   keeps its aspect elsewhere (square) */
+static int aspect_wanted(float aspect, int square) {
+    if (aspect > ASPECT_Y_MIN && aspect < ASPECT_Y_MAX) return 1;
+    return square && aspect > ASPECT_Y_SQUARE_MIN && aspect < ASPECT_Y_SQUARE_MAX;
+}
 
 /* whether m is a 4x4 perspective's sixteen floats, and its implied aspect (>= 1) in aspect */
 static int projection(const float* m, float* aspect) {
@@ -82,7 +94,7 @@ static int screen_projection(const float* m, float* aspect) {
     return 1;
 }
 
-int nvn_aspect_y_fix(void* data, size_t size, float factor) {
+int nvn_aspect_y_fix(void* data, size_t size, float factor, int square) {
     unsigned char* p = data;
     size_t off;
     int first = -1;
@@ -99,7 +111,7 @@ int nvn_aspect_y_fix(void* data, size_t size, float factor) {
                           aspect);
             continue;
         }
-        if (aspect <= ASPECT_Y_MIN || aspect >= ASPECT_Y_MAX) {
+        if (!aspect_wanted(aspect, square)) {
             /* a matrix that is a projection's shape for another shape's screen: what a port whose matrix this didn't
                find needs to see, the first few only */
             LOG_LIMIT(4, "aspect_y: projection at offset %zu of %zu, aspect %.4f (not in %g..%g): left be\n", off, size,
@@ -118,7 +130,7 @@ int nvn_aspect_y_fix(void* data, size_t size, float factor) {
     return first; /* the first one it changed, so a caller can tell it did */
 }
 
-int nvn_aspect_y_guest(u64 addr, unsigned size) {
+int nvn_aspect_y_guest(u64 addr, unsigned size, int square) {
     unsigned off;
     if (!addr || size < 64) return 0;
     if (size > 4096) size = 4096; /* a bank's constants are not larger, and a scan is not free */
@@ -130,7 +142,7 @@ int nvn_aspect_y_guest(u64 addr, unsigned size) {
             memcpy(&m[i], &w, sizeof m[i]);
         }
         if (!projection(m, &aspect)) continue;
-        if (aspect > ASPECT_Y_MIN && aspect < ASPECT_Y_MAX) return 1;
+        if (aspect_wanted(aspect, square)) return 1;
     }
     return 0;
 }
