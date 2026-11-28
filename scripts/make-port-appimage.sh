@@ -82,6 +82,10 @@ upscaler=$SNX_PORT_UPSCALER"; }
 screen_fit=${SNX_PORT_SCREEN_FIT:-0}
 [ -n "${SNX_PORT_ASPECT_Y:-}" ] && { quality_args="$quality_args --aspect-y=$SNX_PORT_ASPECT_Y"; quality_pins="$quality_pins
 aspect_y=$SNX_PORT_ASPECT_Y"; }
+# a game whose projection is square (the aspect lives in the view, Civilization VI): aspect_y_square says the square
+# matrix is the camera's too, or the fill above stretches it like the interface (SNX_PORT_ASPECT_Y_SQUARE=1)
+[ -n "${SNX_PORT_ASPECT_Y_SQUARE:-}" ] && { quality_args="$quality_args --aspect-y-square=$SNX_PORT_ASPECT_Y_SQUARE"; quality_pins="$quality_pins
+aspect_y_square=$SNX_PORT_ASPECT_Y_SQUARE"; }
 pins="language=15
 fullscreen=1
 gamepad_face_labels=1
@@ -101,6 +105,27 @@ gamepad_p1_device=$SNX_PORT_PAD"
 # (SNX_PORT_FRAME_WAIT=50). Other waits of the game keep that share too, so the port says why.
 [ -n "${SNX_PORT_FRAME_WAIT:-}" ] && pins="$pins
 frame_wait_percent=$SNX_PORT_FRAME_WAIT"
+# A pin whose key the game's ini has never had is put under [Game] by the rule below, where the runtime does not read
+# it: the picture's keys have to sit in [Graphics], so the aspect ones are placed beside screen_fit first (Civilization
+# VI's ini knew neither when its port first filled a 16:10 screen)
+python3 - "$ini" <<'PY'
+import sys
+path = sys.argv[1]
+lines = open(path, encoding='utf-8', errors='replace').read().splitlines()
+need = [k for k in ('aspect_y', 'aspect_y_square') if not any(l.startswith(k + '=') for l in lines)]
+if need:
+    out, placed = [], False
+    for line in lines:
+        if not placed and (line.startswith('screen_fit=') or line == '[Graphics]'):
+            out.append(line)
+            for key in need:
+                out.append(key + '=0')
+            placed = True
+            continue
+        out.append(line)
+    open(path, 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+    print('placed %s in [Graphics]' % ', '.join(need))
+PY
 awk -v pins="$pins" '
 BEGIN{n=split(pins,p,"\n"); for(i=1;i<=n;i++){split(p[i],kv,"="); want[kv[1]]=kv[2]; order[i]=kv[1]}}
 { lines[NR]=$0; if ($0=="[Game]" && !game) game=NR }
