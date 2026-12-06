@@ -1110,7 +1110,7 @@ static int clear_masked(u32 slot, u32 mask, const float* cc, VkRect2D rect, u32 
     u32 pc[8] = {0};
     pc[0] = layer;
     memcpy(&pc[4], cc, 16); /* the register bits, read as the shader's vec4, uvec4 or ivec4 */
-    rec_CmdPushConstants(cb, g_vk_playout, VK_PUSH_STAGES, 0, 32, pc);
+    rec_CmdPushConstants(cb, vk_pipeline_layout(p, 0), VK_PUSH_STAGES, 0, 32, pc);
     vk_query_pass_end(cb); /* a clear passes no samples on the console: its draw here isn't counted */
     pred_begin(cb, pred);
     rec_CmdDraw(cb, 3, 1, 0, 0);
@@ -1149,7 +1149,7 @@ static int clear_stencil_masked(u32 mask, u32 value, VkRect2D rect, u32 layer, u
     rec_CmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, mask & 0xff);
     u32 pc[8] = {0};
     pc[0] = layer;
-    rec_CmdPushConstants(cb, g_vk_playout, VK_PUSH_STAGES, 0, sizeof pc, pc);
+    rec_CmdPushConstants(cb, vk_pipeline_layout(pipeline, 0), VK_PUSH_STAGES, 0, sizeof pc, pc);
     vk_query_pass_end(cb);
     pred_begin(cb, pred);
     rec_CmdDraw(cb, 3, 1, 0, 0);
@@ -13256,18 +13256,18 @@ resolved:
             /* the draw command pushes it, or joins the run before it (run_draw) */
         } else if (g_shader_sm86) {
             const u32 at[4] = {block_at, 0, 0, 0};
-            rec_CmdPushConstants(cb, g_vk_playout, VK_PUSH_STAGES, 0, sizeof at, at);
+            rec_CmdPushConstants(cb, layout, VK_PUSH_STAGES, 0, sizeof at, at);
         } else if (vk_heaps()) { /* a Maxwell draw with heaps: its place at SH_PUSH_BLOCK_AT_HEAPS */
             memcpy(&pc[SH_PUSH_BLOCK_AT_HEAPS / 4], &block_at, sizeof block_at);
             heaps_push(cb, pc, bset[0] != VK_NULL_HANDLE);
         } else { /* a Maxwell draw: its own push, with the block's place at byte SH_PUSH_BLOCK_AT */
             memcpy(&pc[SH_PUSH_BLOCK_AT / 4], &block_at, sizeof block_at);
-            rec_CmdPushConstants(cb, g_vk_playout, VK_PUSH_STAGES, 0, vk_push_bytes(), pc);
+            rec_CmdPushConstants(cb, layout, VK_PUSH_STAGES, 0, vk_push_bytes(), pc);
         }
     } else if (vk_heaps())
         heaps_push(cb, pc, bset[0] != VK_NULL_HANDLE);
     else
-        rec_CmdPushConstants(cb, g_vk_playout, VK_PUSH_STAGES, 0, vk_push_bytes(), pc);
+        rec_CmdPushConstants(cb, layout, VK_PUSH_STAGES, 0, vk_push_bytes(), pc);
 
     if (capture && !vk_heaps())
         rec_CmdPushConstants(cb, layout, VK_PUSH_STAGES, 112, sizeof g_capture_draw.primitive, &g_capture_draw.primitive);
